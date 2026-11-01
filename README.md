@@ -26,7 +26,7 @@ Requires Node.js 22+ and npm. Python 3 is needed only for tests of trusted autho
 reference solutions; production does not need Python.
 
 ```powershell
-Set-Location Q:\Personal\hashtogether-backend
+Set-Location Q:\Personal\HashTogether\hashtogether-backend
 npm ci
 Copy-Item .env.example .env
 # Edit .env before starting.
