@@ -1,7 +1,7 @@
 const duplicateReference = `import json
 import sys
 
-def solve(numbers):
+def solve(numbers: list[int]) -> bool:
     seen = set()
     for number in numbers:
         if number in seen:
@@ -15,7 +15,7 @@ print(json.dumps(solve(json.load(sys.stdin))))
 const twoSumReference = `import json
 import sys
 
-def solve(numbers, target):
+def solve(numbers: list[int], target: int) -> list[int]:
     seen = {}
     for index, number in enumerate(numbers):
         complement = target - number
@@ -36,17 +36,18 @@ export const problems = [
     difficulty: 'Warm-up',
     topic: 'Hash maps and sets',
     objective: 'Recognize when remembering previously seen values avoids repeated searches.',
-    statement: 'Given a list of integers, return true if any value appears more than once; otherwise return false.',
-    inputFormat: 'One JSON array of integers on standard input.',
-    outputFormat: 'One JSON boolean (true or false) on standard output.',
+    statement: 'Given a list of integers, return True if any value appears more than once; otherwise return False.',
+    inputFormat: 'One JSON array of integers on standard input, parsed into numbers: list[int] in Python.',
+    outputFormat: 'Return a Python bool (True or False) from solve. The starter writes one JSON boolean (true or false) to standard output.',
     constraints: ['0 <= length <= 10,000', 'Each integer is between -1,000,000,000 and 1,000,000,000.'],
     starterCode: `import json
 import sys
 
-def solve(numbers):
-    # Return a boolean. Keep the input/output code below.
+def solve(numbers: list[int]) -> bool:
+    """Return True if any number repeats; otherwise return False."""
     raise NotImplementedError("Write your approach here")
 
+# Keep this I/O code: json.dumps converts Python True/False to JSON true/false.
 print(json.dumps(solve(json.load(sys.stdin))))
 `,
     tests: [
@@ -74,16 +75,17 @@ print(json.dumps(solve(json.load(sys.stdin))))
     topic: 'Hash maps',
     objective: 'Use a complement lookup to connect each value to an earlier value.',
     statement: 'Return the indices of two different elements whose values sum to target. Scan second indices from left to right; return the first matching pair, using the earliest matching first index. If there is no pair, return an empty list.',
-    inputFormat: 'One JSON object with "numbers" (an integer array) and "target" (an integer).',
-    outputFormat: 'One JSON array [first_index, second_index], with zero-based indices, or [].',
+    inputFormat: 'One JSON object with "numbers" and "target", parsed into numbers: list[int] and target: int in Python.',
+    outputFormat: 'Return list[int] from solve: [first_index, second_index] using zero-based indices, or [] if no pair exists. The starter writes the list as a JSON array to standard output.',
     constraints: ['0 <= length <= 10,000', 'Values and target are between -1,000,000,000 and 1,000,000,000.', 'An element cannot be paired with itself.'],
     starterCode: `import json
 import sys
 
-def solve(numbers, target):
-    # Return a list of indices. Keep the input/output code below.
+def solve(numbers: list[int], target: int) -> list[int]:
+    """Return two zero-based indices, or [] if no matching pair exists."""
     raise NotImplementedError("Write your approach here")
 
+# Keep this JSON input/output code unchanged.
 data = json.load(sys.stdin)
 print(json.dumps(solve(data["numbers"], data["target"])))
 `,
