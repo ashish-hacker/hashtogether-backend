@@ -5,7 +5,7 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { AppError } from './errors.js';
 import { courseSequence, getProblem, publicProblem } from './problems.js';
-import { evaluateResults } from './judge0.js';
+import { evaluateResults } from './jdoodle.js';
 
 const attemptSchema = z.object({
   problemId: z.enum(['duplicate-detection', 'two-sum']),
@@ -18,8 +18,9 @@ function publicAttempt(id, attempt) {
   return { id, problemId, mode, status, createdAt, finishedAt: finishedAt ?? null, results: results ?? [], error: error ?? null };
 }
 
-export function createApp({ verifyToken, store, judge, origins, trustProxyHops = 0, now = Date.now, logger = console }) {
+export function createApp({ verifyToken, store, runner, origins, trustProxyHops = 0, now = Date.now, logger = console }) {
   const app = express();
+  app.locals.pendingAttempts = new Set();
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxyHops);
   app.use(helmet());
@@ -65,25 +66,44 @@ export function createApp({ verifyToken, store, judge, origins, trustProxyHops =
     standardHeaders: 'draft-8', legacyHeaders: false,
     message: { error: { code: 'EXECUTION_RATE_LIMITED', message: 'You can start five attempts per minute. Please wait before running again.' } },
   });
+
+  async function executeAttempt(id, attempt, tests) {
+    try {
+      await store.update(id, { status: 'running' });
+      const submissions = await runner.execute(attempt.source, tests);
+      const results = evaluateResults(tests, submissions, attempt.mode);
+      const current = await store.get(id);
+      if (!['queued', 'running'].includes(current.status)) return;
+      await store.update(id, {
+        status: results.every((result) => result.passed) ? 'passed' : 'failed',
+        results, finishedAt: now(),
+      });
+    } catch (error) {
+      logger.error({ code: error instanceof AppError ? error.code : 'EXECUTION_FAILED', errorType: error.name });
+      await store.update(id, {
+        status: 'error', finishedAt: now(),
+        error: {
+          code: error instanceof AppError ? error.code : 'EXECUTION_FAILED',
+          message: error instanceof AppError ? error.message : 'The attempt could not be completed. Please try again later.',
+        },
+      });
+    }
+  }
+
   app.post('/api/attempts', executionLimit, async (req, res) => {
     const parsed = attemptSchema.safeParse(req.body);
     if (!parsed.success) throw new AppError(400, 'INVALID_ATTEMPT', 'Choose an available problem, a valid mode, and non-empty Python code (up to 20,000 characters).');
     const { problemId, source, mode } = parsed.data;
     const problem = getProblem(problemId);
     const tests = mode === 'samples' ? problem.tests.filter((test) => test.visible) : problem.tests;
-    const attempt = { uid: req.user.uid, problemId, mode, source, status: 'queued', createdAt: now(), tokens: [], results: [] };
+    const attempt = { uid: req.user.uid, problemId, mode, source, provider: 'jdoodle', status: 'queued', createdAt: now(), results: [] };
     const id = await store.create(attempt);
-    try {
-      const tokens = await judge.submit(source, tests);
-      await store.update(id, { tokens });
-    } catch (error) {
-      await store.update(id, {
-        status: 'error', finishedAt: now(),
-        error: { code: error instanceof AppError ? error.code : 'EXECUTION_FAILED', message: error instanceof AppError ? error.message : 'The attempt could not be started. Please try again.' },
-      });
-      throw error;
-    }
     res.status(202).json(publicAttempt(id, attempt));
+    const completion = executeAttempt(id, attempt, tests).catch((error) => {
+      logger.error({ code: 'ATTEMPT_PERSISTENCE_FAILED', errorType: error.name });
+    });
+    app.locals.pendingAttempts.add(completion);
+    completion.then(() => app.locals.pendingAttempts.delete(completion));
   });
   app.get('/api/attempts/:id', async (req, res) => {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.params.id)) throw new AppError(404, 'ATTEMPT_NOT_FOUND', 'Attempt not found.');
@@ -96,25 +116,7 @@ export function createApp({ verifyToken, store, judge, origins, trustProxyHops =
       await store.update(id, changes);
       return res.json(publicAttempt(id, { ...attempt, ...changes }));
     }
-    if (!attempt.tokens.length) return res.json(publicAttempt(id, attempt));
-    const submissions = await judge.poll(attempt.tokens);
-    let changes;
-    if (submissions.some((submission) => submission.status.id <= 2)) {
-      changes = { status: 'running' };
-    } else if (submissions.some((submission) => submission.status.id >= 13)) {
-      logger.error({ code: 'RUNNER_EXECUTION_ERROR' });
-      changes = {
-        status: 'error', finishedAt: now(),
-        error: { code: 'RUNNER_EXECUTION_ERROR', message: 'The execution service encountered an internal error. Check provider configuration or retry later.' },
-      };
-    } else {
-      const problem = getProblem(attempt.problemId);
-      const tests = attempt.mode === 'samples' ? problem.tests.filter((test) => test.visible) : problem.tests;
-      const results = evaluateResults(tests, submissions);
-      changes = { status: results.every((result) => result.passed) ? 'passed' : 'failed', results, finishedAt: now() };
-    }
-    await store.update(id, changes);
-    res.json(publicAttempt(id, { ...attempt, ...changes }));
+    res.json(publicAttempt(id, attempt));
   });
   app.use((_req, _res, next) => next(new AppError(404, 'NOT_FOUND', 'Endpoint not found.')));
   app.use((error, _req, res, _next) => {

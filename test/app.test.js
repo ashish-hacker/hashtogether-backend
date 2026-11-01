@@ -4,22 +4,21 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { AppError } from '../src/errors.js';
 
-function fixture(overrides = {}) {
+function fixture(t, overrides = {}) {
   const records = new Map();
-  let tests = [];
-  let finished = false;
+  const calls = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
   const store = {
     async create(data) { const id = `attempt-${records.size + 1}`; records.set(id, structuredClone(data)); return id; },
     async get(id) { return records.has(id) ? structuredClone(records.get(id)) : null; },
     async update(id, changes) { records.set(id, { ...records.get(id), ...structuredClone(changes) }); },
   };
-  const judge = {
-    async submit(_source, selected) { tests = selected; return selected.map((_, index) => `token-${index}`); },
-    async poll(tokens) {
-      return tokens.map((token, index) => ({
-        token, status: finished ? { id: 3, description: 'Accepted' } : { id: 2, description: 'Processing' },
-        stdout: Buffer.from(tests[index].expected).toString('base64'),
-      }));
+  const runner = {
+    async execute(_source, tests) {
+      calls.push(tests);
+      await gate;
+      return tests.map((test) => ({ status: 'executed', stdout: test.expected, stderr: '', compileOutput: '' }));
     },
   };
   const app = createApp({
@@ -28,14 +27,16 @@ function fixture(overrides = {}) {
       if (token === 'outage') throw new Error('network');
       return { uid: token };
     },
-    store, judge, origins: ['http://localhost:5173'],
+    store, runner, origins: ['http://localhost:5173'],
     logger: { error() {} }, ...overrides,
   });
-  return { app, records, finish: () => { finished = true; } };
+  const finish = async () => { release(); await Promise.all([...app.locals.pendingAttempts]); };
+  t.after(finish);
+  return { app, records, calls, finish };
 }
 
-test('health is public; problems require valid authentication and allowed origins', async () => {
-  const { app } = fixture();
+test('health is public; problems require valid authentication and allowed origins', async (t) => {
+  const { app } = fixture(t);
   await request(app).get('/health').expect(200);
   await request(app).get('/api/problems').expect(401);
   await request(app).get('/api/problems').set('Authorization', 'Bearer expired').expect(401);
@@ -46,8 +47,8 @@ test('health is public; problems require valid authentication and allowed origin
   assert.equal(result.body.problems.filter((problem) => problem.available).length, 2);
 });
 
-test('problem API omits authored hints, references and hidden test content', async () => {
-  const { app } = fixture();
+test('problem API omits authored hints, references and hidden test content', async (t) => {
+  const { app } = fixture(t);
   const { body } = await request(app).get('/api/problems/two-sum').set('Authorization', 'Bearer learner').expect(200);
   assert.equal(body.samples.length, 2);
   assert.ok(body.hiddenTestCount > 0);
@@ -57,32 +58,39 @@ test('problem API omits authored hints, references and hidden test content', asy
   await request(app).get('/api/problems/inventory-reconciliation').set('Authorization', 'Bearer learner').expect(404);
 });
 
-test('a persisted submission progresses through queued, running and passed with hidden data redacted', async () => {
-  const { app, records, finish } = fixture();
+test('one persisted submission uses one execution; status reads never execute code again', async (t) => {
+  const { app, records, calls, finish } = fixture(t);
   const { body: queued } = await request(app).post('/api/attempts').set('Authorization', 'Bearer learner')
     .send({ problemId: 'two-sum', source: 'print([])', mode: 'submit' }).expect(202);
   assert.equal(queued.status, 'queued');
-  assert.equal(queued.tokens, undefined);
   assert.equal(queued.source, undefined);
   assert.equal(records.get(queued.id).uid, 'learner');
   await request(app).get(`/api/attempts/${queued.id}`).set('Authorization', 'Bearer other').expect(404);
-  const running = await request(app).get(`/api/attempts/${queued.id}`).set('Authorization', 'Bearer learner').expect(200);
-  assert.equal(running.body.status, 'running');
-  finish();
+  for (let index = 0; index < 3; index++) {
+    const running = await request(app).get(`/api/attempts/${queued.id}`).set('Authorization', 'Bearer learner').expect(200);
+    assert.equal(running.body.status, 'running');
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 11);
+  await finish();
   const completed = await request(app).get(`/api/attempts/${queued.id}`).set('Authorization', 'Bearer learner').expect(200);
   assert.equal(completed.body.status, 'passed');
   assert.ok(completed.body.results.every((result) => result.passed));
-  for (const result of completed.body.results.filter((result) => !result.visible)) {
-    assert.equal(result.stdin, undefined);
-    assert.equal(result.expected, undefined);
+  for (const result of completed.body.results) {
+    assert.equal(result.diagnosticsAvailable, false);
     assert.equal(result.stdout, undefined);
     assert.equal(result.stderr, undefined);
+    if (!result.visible) {
+      assert.equal(result.stdin, undefined);
+      assert.equal(result.expected, undefined);
+    }
   }
   assert.equal(records.get(queued.id).status, 'passed');
+  assert.equal(app.locals.pendingAttempts.size, 0);
 });
 
-test('sample runs select only visible tests; invalid input never creates an attempt', async () => {
-  const { app, records, finish } = fixture();
+test('sample runs execute only visible cases and provide diagnostics; invalid input never executes', async (t) => {
+  const { app, records, calls, finish } = fixture(t);
   for (const body of [
     { problemId: 'unknown', source: 'print(1)', mode: 'samples' },
     { problemId: 'two-sum', source: ' ', mode: 'samples' },
@@ -92,45 +100,41 @@ test('sample runs select only visible tests; invalid input never creates an atte
     await request(app).post('/api/attempts').set('Authorization', 'Bearer learner').send(body).expect(400);
   }
   assert.equal(records.size, 0);
+  assert.equal(calls.length, 0);
   const { body } = await request(app).post('/api/attempts').set('Authorization', 'Bearer learner')
     .send({ problemId: 'two-sum', source: 'print([])', mode: 'samples' }).expect(202);
-  finish();
+  await finish();
   const result = await request(app).get(`/api/attempts/${body.id}`).set('Authorization', 'Bearer learner').expect(200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 2);
   assert.equal(result.body.results.length, 2);
-  assert.ok(result.body.results.every((test) => test.visible));
+  assert.ok(result.body.results.every((test) => test.visible && test.diagnosticsAvailable && test.stdout));
 });
 
-test('provider failures remain explicit and persist failed start attempts', async () => {
-  const { app, records } = fixture({
-    judge: { async submit() { throw new AppError(503, 'RUNNER_UNAVAILABLE', 'Provider unavailable'); } },
-  });
-  const result = await request(app).post('/api/attempts').set('Authorization', 'Bearer learner')
-    .send({ problemId: 'two-sum', source: 'print([])', mode: 'submit' }).expect(503);
-  assert.equal(result.body.error.code, 'RUNNER_UNAVAILABLE');
-  assert.equal(records.get('attempt-1').status, 'error');
+test('provider outages and exhausted credits persist explicit attempt errors, not learner failures', async (t) => {
+  for (const [status, code] of [[503, 'RUNNER_UNAVAILABLE'], [429, 'RUNNER_DAILY_LIMIT']]) {
+    const { app, records, finish } = fixture(t, {
+      runner: { async execute() { throw new AppError(status, code, 'Provider request refused'); } },
+    });
+    const { body } = await request(app).post('/api/attempts').set('Authorization', 'Bearer learner')
+      .send({ problemId: 'two-sum', source: 'print([])', mode: 'submit' }).expect(202);
+    await finish();
+    const result = await request(app).get(`/api/attempts/${body.id}`).set('Authorization', 'Bearer learner').expect(200);
+    assert.equal(result.body.error.code, code);
+    assert.equal(result.body.status, 'error');
+    assert.equal(records.get(body.id).status, 'error');
+  }
 });
 
-test('stale queued attempts become errors instead of remaining pending indefinitely', async () => {
+test('interrupted attempts expire without automatic re-execution or overwriting terminal results', async (t) => {
   let clock = 1000;
-  const { app, records } = fixture({ now: () => clock });
+  const { app, records, calls, finish } = fixture(t, { now: () => clock });
   const { body } = await request(app).post('/api/attempts').set('Authorization', 'Bearer learner')
     .send({ problemId: 'two-sum', source: 'print([])', mode: 'samples' }).expect(202);
   clock += 90001;
   const result = await request(app).get(`/api/attempts/${body.id}`).set('Authorization', 'Bearer learner').expect(200);
   assert.equal(result.body.error.code, 'EXECUTION_TIMEOUT');
+  await finish();
   assert.equal(records.get(body.id).status, 'error');
-});
-
-test('Judge0 internal errors are not counted as learner failures', async () => {
-  const { app } = fixture({
-    judge: {
-      async submit(_source, tests) { return tests.map((_, index) => `token-${index}`); },
-      async poll(tokens) { return tokens.map((token) => ({ token, status: { id: 13, description: 'Internal Error' } })); },
-    },
-  });
-  const { body } = await request(app).post('/api/attempts').set('Authorization', 'Bearer learner')
-    .send({ problemId: 'two-sum', source: 'print([])', mode: 'samples' }).expect(202);
-  const result = await request(app).get(`/api/attempts/${body.id}`).set('Authorization', 'Bearer learner').expect(200);
-  assert.equal(result.body.status, 'error');
-  assert.equal(result.body.error.code, 'RUNNER_EXECUTION_ERROR');
+  assert.equal(calls.length, 1);
 });

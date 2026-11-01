@@ -18,13 +18,9 @@ services:
         sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_BASE64
         sync: false
-      - key: JUDGE0_URL
+      - key: JDOODLE_CLIENT_ID
         sync: false
-      - key: JUDGE0_API_KEY
+      - key: JDOODLE_CLIENT_SECRET
         sync: false
-      - key: JUDGE0_AUTH_HEADER
-        value: X-RapidAPI-Key
-      - key: JUDGE0_API_HOST
-        value: judge0-ce.p.rapidapi.com
-      - key: JUDGE0_PYTHON_LANGUAGE_ID
-        value: "71"
+      - key: JDOODLE_PYTHON_VERSION_INDEX
+        value: "5"
