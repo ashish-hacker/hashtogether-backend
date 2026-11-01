@@ -29,7 +29,8 @@ test('an entire suite is one authenticated execution and expected answers are no
   assert.equal(payload.versionIndex, '5');
   assert.equal(payload.clientSecret, 'test-secret');
   assert.equal(payload.script, suiteScript);
-  const input = JSON.parse(payload.stdin);
+  assert.match(payload.stdin, /^[A-Za-z0-9+/]+=*$/);
+  const input = JSON.parse(Buffer.from(payload.stdin, 'base64').toString('utf8'));
   assert.deepEqual(input.inputs, ['[1,1]\n', '[1,1]\n']);
   assert.equal(Buffer.from(input.source, 'base64').toString(), 'print(True)');
   assert.equal(input.expected, undefined);
@@ -43,6 +44,16 @@ test('HTTP and payload quota errors are explicit and never retried', async () =>
     assert.equal(calls, 1);
   }
   await assert.rejects(createJDoodle(config, async () => ({ ok: false, status: 401 })).execute('print(1)', tests), { code: 'RUNNER_CONFIGURATION_ERROR' });
+});
+
+test('successful JDoodle responses with a null error field retain actual test results', async () => {
+  const runner = createJDoodle(config, async () => response({
+    statusCode: 200, error: null,
+    output: JSON.stringify({ results: [submitted] }),
+    compilationStatus: null, isExecutionSuccess: true,
+  }));
+  const results = await runner.execute('print("true")', tests);
+  assert.equal(evaluateResults(tests, results, 'samples')[0].passed, true);
 });
 
 test('transport, malformed responses and incomplete reports cannot become successful results', async () => {
@@ -85,7 +96,7 @@ test('full-suite outputs cannot leak hidden data through visible samples', () =>
 function runTrustedFixture(source, inputs) {
   // Only trusted test fixtures/references execute locally, never learner submissions.
   const execution = spawnSync(process.env.PYTHON_COMMAND ?? 'python', ['-c', suiteScript], {
-    input: JSON.stringify({ source: Buffer.from(source).toString('base64'), inputs }),
+    input: Buffer.from(JSON.stringify({ source: Buffer.from(source).toString('base64'), inputs })).toString('base64'),
     encoding: 'utf8', timeout: 5000,
   });
   assert.ifError(execution.error);
@@ -98,6 +109,14 @@ test('the suite harness preserves stdin/stdout behavior across every authored re
     const results = runTrustedFixture(problem.referenceSolution, problem.tests.map((test) => test.stdin));
     assert.ok(evaluateResults(problem.tests, results, 'submit').every((result) => result.passed), problem.title);
   }
+});
+
+test('the opaque suite envelope preserves nested JSON quotes, backslashes, newlines and Unicode', () => {
+  const value = { text: 'quoted "value"\\path\nnext line', unicode: '\u2603' };
+  const input = `${JSON.stringify(value)}\n`;
+  const results = runTrustedFixture('import json\nimport sys\nprint(json.dumps(json.load(sys.stdin)))', [input]);
+  assert.equal(results[0].status, 'executed');
+  assert.deepEqual(JSON.parse(results[0].stdout), value);
 });
 
 test('fresh globals, syntax/runtime failures, SystemExit and bounded output are handled by the harness', () => {

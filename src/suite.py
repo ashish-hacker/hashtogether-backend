@@ -57,5 +57,6 @@ def run_suite(payload):
 if __name__ == "__main__":
     serialize = json.dumps
     result_stream = sys.stdout
-    report = run_suite(json.load(sys.stdin))
+    payload = json.loads(base64.b64decode(sys.stdin.read()).decode("utf-8"))
+    report = run_suite(payload)
     result_stream.write(serialize({"results": report}))

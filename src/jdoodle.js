@@ -31,10 +31,10 @@ export function createJDoodle(config, fetchImpl = fetch) {
             language: 'python3',
             versionIndex: config.JDOODLE_PYTHON_VERSION_INDEX,
             script: suiteScript,
-            stdin: JSON.stringify({
+            stdin: Buffer.from(JSON.stringify({
               source: Buffer.from(source).toString('base64'),
               inputs: tests.map((test) => test.stdin),
-            }),
+            })).toString('base64'),
           }),
           signal: AbortSignal.timeout(30000),
         });
@@ -54,7 +54,7 @@ export function createJDoodle(config, fetchImpl = fetch) {
       const parsed = z.object({
         statusCode: z.number().int(),
         output: z.string().optional(),
-        error: z.string().optional(),
+        error: z.string().nullable().optional(),
       }).safeParse(payload);
       if (!parsed.success) throw new AppError(502, 'RUNNER_INVALID_RESPONSE', 'JDoodle returned an invalid response.');
       if (parsed.data.statusCode !== 200) throw providerError(parsed.data.statusCode);

@@ -113,8 +113,10 @@ trusted references. Problems retain their JSON stdin/stdout contracts.
 Output comparison parses JSON: insignificant whitespace is accepted, extra output
 and incorrect JSON types are not. Two Sum specifies deterministic tie-breaking.
 
-`src/suite.py` is a trusted harness sent to JDoodle together with base64 source
-and a list of test inputs. Expected answers never leave the backend. It compiles
+`src/suite.py` is a trusted harness sent to JDoodle together with a base64-encoded
+JSON envelope containing source and test inputs. Encoding the complete envelope
+prevents provider stdin escape processing from corrupting nested JSON, quotes,
+backslashes, or newlines. Expected answers never leave the backend. It compiles
 the learner script and executes it for each input using fresh globals and captured
 stdin/stdout/stderr, preserving the authored starter's I/O behavior. Ordinary
 syntax/runtime errors become per-test feedback; output is bounded to 8,192
