@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { problems } from '../src/problems.js';
+import { problems, getProblem } from '../src/problems.js';
 
-for (const problem of problems) {
+for (const problem of [...problems, getProblem('study-first-unique-number')]) {
   test(`${problem.title}: authored reference passes all sample and hidden cases`, () => {
     for (const testcase of problem.tests) {
       // Only trusted authored reference code runs locally, never learner submissions.

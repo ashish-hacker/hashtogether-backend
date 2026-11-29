@@ -27,7 +27,7 @@ function fixture(t, overrides = {}) {
       if (token === 'outage') throw new Error('network');
       return { uid: token };
     },
-    store, runner, origins: ['http://localhost:5173'],
+    store, learningStore: { async get() { return { restatement: 'Solve the problem.', plan: 'Use a dictionary.' }; } }, runner, origins: ['http://localhost:5173'],
     logger: { error() {} }, ...overrides,
   });
   const finish = async () => { release(); await Promise.all([...app.locals.pendingAttempts]); };
@@ -44,7 +44,7 @@ test('health is public; problems require valid authentication and allowed origin
   await request(app).get('/api/problems').set('Authorization', 'Bearer learner').set('Origin', 'https://untrusted.example').expect(403);
   const result = await request(app).get('/api/problems').set('Authorization', 'Bearer learner').expect(200);
   assert.equal(result.body.problems.length, 4);
-  assert.equal(result.body.problems.filter((problem) => problem.available).length, 2);
+  assert.equal(result.body.problems.filter((problem) => problem.available).length, 4);
 });
 
 test('problem API omits authored hints, references and hidden test content', async (t) => {
@@ -55,7 +55,8 @@ test('problem API omits authored hints, references and hidden test content', asy
   assert.equal(body.hints, undefined);
   assert.equal(body.referenceSolution, undefined);
   assert.equal(body.tests, undefined);
-  await request(app).get('/api/problems/inventory-reconciliation').set('Authorization', 'Bearer learner').expect(404);
+  const transfer = await request(app).get('/api/problems/inventory-reconciliation').set('Authorization', 'Bearer learner').expect(200);
+  assert.equal(transfer.body.hintCount, 0);
 });
 
 test('one persisted submission uses one execution; status reads never execute code again', async (t) => {

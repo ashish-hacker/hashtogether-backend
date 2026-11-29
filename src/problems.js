@@ -109,21 +109,151 @@ print(json.dumps(solve(data["numbers"], data["target"])))
     ],
     referenceSolution: twoSumReference,
   },
+  {
+    id: 'first-unique-character', order: 3, title: 'First Unique Character',
+    difficulty: 'Practice', topic: 'Hash maps',
+    objective: 'Separate frequency counting from order-sensitive selection.',
+    statement: 'Given a string of lowercase English letters, return the zero-based index of its first character that occurs exactly once. Return -1 if no character is unique.',
+    inputFormat: 'One JSON string, parsed into text: str in Python.',
+    outputFormat: 'Return an int from solve: the first unique index, or -1. The starter writes one JSON integer.',
+    constraints: ['0 <= length <= 10,000', 'Only lowercase English letters a-z.'],
+    starterCode: `import json
+import sys
+
+def solve(text: str) -> int:
+    """Return the first unique character's index, or -1."""
+    raise NotImplementedError("Write your approach here")
+
+print(json.dumps(solve(json.load(sys.stdin))))
+`,
+    tests: [
+      { name: 'Unique at the start', stdin: '"leetcode"\n', expected: '0', visible: true, explanation: 'l occurs once and is the first character.' },
+      { name: 'Unique after repeats', stdin: '"loveleetcode"\n', expected: '2', visible: true, explanation: 'l and o repeat; v at index 2 occurs once.' },
+      { name: 'No unique character', stdin: '"aabb"\n', expected: '-1', visible: false },
+      { name: 'Empty string', stdin: '""\n', expected: '-1', visible: false },
+      { name: 'Single character', stdin: '"z"\n', expected: '0', visible: false },
+      { name: 'Unique at the end', stdin: '"aabbc"\n', expected: '4', visible: false },
+      { name: 'Nonadjacent repeats', stdin: '"abacbd"\n', expected: '3', visible: false },
+      { name: 'Long repeated prefix', stdin: `${JSON.stringify('a'.repeat(9999) + 'b')}\n`, expected: '9999', visible: false },
+    ],
+    hints: [
+      'Seeing a character once so far does not tell you whether it appears again later. What should you learn before choosing?',
+      'A frequency dictionary can count all occurrences. Then examine the original string in its original order.',
+      'Use one pass to count and a second indexed pass to find the first count of one. If none exists, return -1.',
+    ],
+    referenceSolution: `import json
+import sys
+
+def solve(text: str) -> int:
+    counts = {}
+    for character in text:
+        counts[character] = counts.get(character, 0) + 1
+    for index, character in enumerate(text):
+        if counts[character] == 1:
+            return index
+    return -1
+
+print(json.dumps(solve(json.load(sys.stdin))))
+`,
+  },
+  {
+    id: 'inventory-reconciliation', order: 4, title: 'Inventory Reconciliation',
+    difficulty: 'Hint-free transfer', topic: 'Hash maps', assessment: 'transfer',
+    objective: 'Transfer frequency-map reasoning to a new inventory context without authored hints.',
+    statement: 'Two lists describe expected and observed inventory, one item name per unit. Return an object containing every item with a nonzero count difference: observed count minus expected count. Positive means surplus; negative means missing. Omit balanced items. Object key order does not matter.',
+    inputFormat: 'One JSON object with "expected" and "observed", parsed into two list[str] arguments.',
+    outputFormat: 'Return dict[str, int] from solve. The starter writes one JSON object.',
+    constraints: ['Each list has 0 to 10,000 items, with at most 100 distinct names across both lists.', 'Names contain 1 to 40 lowercase English letters, digits, or hyphens.', 'Order within each input list does not matter.'],
+    starterCode: `import json
+import sys
+
+def solve(expected: list[str], observed: list[str]) -> dict[str, int]:
+    """Return observed-minus-expected count differences, omitting zeros."""
+    raise NotImplementedError("Write your approach here")
+
+data = json.load(sys.stdin)
+print(json.dumps(solve(data["expected"], data["observed"])))
+`,
+    tests: [
+      { name: 'Surplus and missing units', stdin: '{"expected":["bolt","bolt","nut"],"observed":["bolt","nut","nut"]}\n', expected: '{"bolt":-1,"nut":1}', visible: true, explanation: 'One bolt is missing and one nut is extra.' },
+      { name: 'Balanced inventory', stdin: '{"expected":["pen","book"],"observed":["book","pen"]}\n', expected: '{}', visible: true, explanation: 'Order differs but both item counts match.' },
+      { name: 'Both empty', stdin: '{"expected":[],"observed":[]}\n', expected: '{}', visible: false },
+      { name: 'Only missing', stdin: '{"expected":["box","box"],"observed":[]}\n', expected: '{"box":-2}', visible: false },
+      { name: 'Only surplus', stdin: '{"expected":[],"observed":["box","box"]}\n', expected: '{"box":2}', visible: false },
+      { name: 'Disjoint inventories', stdin: '{"expected":["a","a"],"observed":["b","b","b"]}\n', expected: '{"a":-2,"b":3}', visible: false },
+      { name: 'Balanced item omitted', stdin: '{"expected":["a","b","b"],"observed":["a","b","c"]}\n', expected: '{"b":-1,"c":1}', visible: false },
+      { name: 'Names are keys', stdin: '{"expected":["part-1","part-1","part2"],"observed":["part2","part-1"]}\n', expected: '{"part-1":-1}', visible: false },
+      { name: 'Large counts', stdin: `${JSON.stringify({ expected: Array(10000).fill('part'), observed: Array(9999).fill('part') })}\n`, expected: '{"part":-1}', visible: false },
+    ],
+    hints: [],
+    referenceSolution: `import json
+import sys
+
+def solve(expected: list[str], observed: list[str]) -> dict[str, int]:
+    difference = {}
+    for item in expected:
+        difference[item] = difference.get(item, 0) - 1
+    for item in observed:
+        difference[item] = difference.get(item, 0) + 1
+    return {item: count for item, count in difference.items() if count != 0}
+
+data = json.load(sys.stdin)
+print(json.dumps(solve(data["expected"], data["observed"])))
+`,
+  },
 ];
+
+const characterProblem = problems.find((problem) => problem.id === 'first-unique-character');
+const numberProblem = {
+  ...characterProblem, id: 'study-first-unique-number', studyOnly: true, title: 'First Unique Number',
+  statement: 'Given a list of integers, return the zero-based index of its first value that occurs exactly once. Return -1 if no value is unique.',
+  inputFormat: 'One JSON array of integers, parsed into numbers: list[int] in Python.',
+  constraints: ['0 <= length <= 10,000', 'Each value is an integer from 0 to 25.'],
+  hints: [
+    'How could you distinguish values that occur once from values that repeat?',
+    'Count each value in a dictionary, then scan the original list in order.',
+    'Use one pass for counts and another for the earliest index whose value has count one. Return -1 if none exists.',
+  ],
+  starterCode: `import json
+import sys
+
+def solve(numbers: list[int]) -> int:
+    """Return the first unique value's index, or -1."""
+    raise NotImplementedError("Write your approach here")
+
+print(json.dumps(solve(json.load(sys.stdin))))
+`,
+  referenceSolution: `import json
+import sys
+
+def solve(numbers: list[int]) -> int:
+    counts = {}
+    for number in numbers:
+        counts[number] = counts.get(number, 0) + 1
+    for index, number in enumerate(numbers):
+        if counts[number] == 1:
+            return index
+    return -1
+
+print(json.dumps(solve(json.load(sys.stdin))))
+`,
+  tests: characterProblem.tests.map((test) => ({
+    ...test,
+    stdin: `${JSON.stringify([...JSON.parse(test.stdin)].map((letter) => letter.charCodeAt(0) - 97))}\n`,
+    explanation: test.visible ? 'Choose the earliest value occurring exactly once, preserving input order.' : undefined,
+  })),
+};
 
 export const courseSequence = [
   ...problems.map(({ id, title, order, objective }) => ({ id, title, order, objective, available: true })),
-  { id: 'first-unique-character', title: 'First Unique Character', order: 3, objective: 'Count frequencies before selecting a unique value.', available: false },
-  { id: 'inventory-reconciliation', title: 'Inventory Reconciliation', order: 4, objective: 'Transfer frequency-map reasoning to inventory differences without hints.', available: false },
 ];
 
 export function getProblem(id) {
-  return problems.find((problem) => problem.id === id);
+  return id === numberProblem.id ? numberProblem : problems.find((problem) => problem.id === id);
 }
 
 export function publicProblem(problem) {
   const { tests, hints, referenceSolution, ...content } = problem;
-  void hints;
   void referenceSolution;
-  return { ...content, samples: tests.filter((test) => test.visible), hiddenTestCount: tests.filter((test) => !test.visible).length };
+  return { ...content, hintCount: hints.length, samples: tests.filter((test) => test.visible), hiddenTestCount: tests.filter((test) => !test.visible).length };
 }

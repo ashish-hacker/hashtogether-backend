@@ -10,6 +10,7 @@ const schema = z.object({
   JDOODLE_CLIENT_SECRET: z.string().trim().min(1),
   JDOODLE_PYTHON_VERSION_INDEX: z.string().regex(/^\d+$/).default('5'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(1).default(0),
+  STUDY_RESEARCHER_UIDS: z.string().default(''),
 });
 
 export function readConfig(env) {
@@ -31,5 +32,5 @@ export function readConfig(env) {
   if (env.NODE_ENV === 'production' && origins.some((origin) => !origin.startsWith('https://'))) {
     throw new Error('Production requires HTTPS frontend origins.');
   }
-  return { ...values, origins };
+  return { ...values, origins, researcherUids: values.STUDY_RESEARCHER_UIDS.split(',').map((uid) => uid.trim()).filter(Boolean) };
 }

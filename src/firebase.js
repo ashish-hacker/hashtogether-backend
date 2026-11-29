@@ -1,6 +1,8 @@
 import { applicationDefault, cert, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { createStudyStores } from './study-store.js';
+import { createEvaluationStore } from './evaluation-store.js';
 
 export function createFirebase(config) {
   let credential;
@@ -22,19 +24,7 @@ export function createFirebase(config) {
   const db = getFirestore(app);
   return {
     verifyToken: (token) => getAuth(app).verifyIdToken(token, true),
-    store: {
-      async create(attempt) {
-        const ref = db.collection('attempts').doc();
-        await ref.set(attempt);
-        return ref.id;
-      },
-      async get(id) {
-        const doc = await db.collection('attempts').doc(id).get();
-        return doc.exists ? doc.data() : null;
-      },
-      async update(id, changes) {
-        await db.collection('attempts').doc(id).update(changes);
-      },
-    },
+    ...createStudyStores(db),
+    evaluationStore: createEvaluationStore(db),
   };
 }

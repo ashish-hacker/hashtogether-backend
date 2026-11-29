@@ -3,14 +3,19 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { AppError } from './errors.js';
+import { AppError, isInvalidAuthError } from './errors.js';
 import { courseSequence, getProblem, publicProblem } from './problems.js';
 import { evaluateResults } from './jdoodle.js';
+import { createLearningRouter, requirePlan } from './learning.js';
+import { createRoomsRouter } from './rooms.js';
+import { createEvaluationRouter, requireStudyPhase } from './evaluation.js';
+import { createAiProvider, createAiRouter } from './ai.js';
 
 const attemptSchema = z.object({
-  problemId: z.enum(['duplicate-detection', 'two-sum']),
+  problemId: z.string().refine((id) => !!getProblem(id)),
   source: z.string().min(1).max(20000).refine((source) => source.trim().length > 0),
   mode: z.enum(['samples', 'submit']),
+  studySessionId: z.string().uuid().optional(),
 }).strict();
 
 function publicAttempt(id, attempt) {
@@ -18,7 +23,7 @@ function publicAttempt(id, attempt) {
   return { id, problemId, mode, status, createdAt, finishedAt: finishedAt ?? null, results: results ?? [], error: error ?? null };
 }
 
-export function createApp({ verifyToken, store, runner, origins, trustProxyHops = 0, now = Date.now, logger = console }) {
+export function createApp({ verifyToken, store, learningStore, roomStore, evaluationStore, aiProvider = createAiProvider(), researcherUids = [], notifyRoom = async () => {}, runner, origins, trustProxyHops = 0, now = Date.now, logger = console }) {
   const app = express();
   app.locals.pendingAttempts = new Set();
   app.disable('x-powered-by');
@@ -43,10 +48,7 @@ export function createApp({ verifyToken, store, runner, origins, trustProxyHops 
     try {
       req.user = await verifyToken(match[1]);
     } catch (error) {
-      if (typeof error.code === 'string' && [
-        'auth/id-token-expired', 'auth/id-token-revoked', 'auth/argument-error',
-        'auth/invalid-id-token', 'auth/user-disabled', 'auth/user-not-found',
-      ].includes(error.code)) {
+      if (isInvalidAuthError(error)) {
         throw new AppError(401, 'AUTH_INVALID', 'Your session is invalid or expired. Sign in again.');
       }
       logger.error({ code: 'AUTH_SERVICE_UNAVAILABLE' });
@@ -57,9 +59,13 @@ export function createApp({ verifyToken, store, runner, origins, trustProxyHops 
   app.get('/api/problems', (_req, res) => res.json({ language: 'Python', topic: 'Hash maps', problems: courseSequence }));
   app.get('/api/problems/:id', (req, res) => {
     const problem = getProblem(req.params.id);
-    if (!problem) throw new AppError(404, 'PROBLEM_NOT_FOUND', 'This problem is not available yet.');
+    if (!problem || problem.studyOnly) throw new AppError(404, 'PROBLEM_NOT_FOUND', 'This problem is not available yet.');
     res.json(publicProblem(problem));
   });
+  app.use('/api/learning', createLearningRouter({ learningStore, store, now }));
+  app.use('/api/ai', createAiRouter({ aiProvider, learningStore, evaluationStore, now }));
+  if (evaluationStore) app.use('/api/study', createEvaluationRouter({ evaluationStore, learningStore, store, now, researcherUids }));
+  app.use('/api/rooms', createRoomsRouter({ roomStore, now, notifyRoom }));
   const executionLimit = rateLimit({
     windowMs: 60000, limit: 5,
     keyGenerator: (req) => req.user.uid,
@@ -93,10 +99,23 @@ export function createApp({ verifyToken, store, runner, origins, trustProxyHops 
   app.post('/api/attempts', executionLimit, async (req, res) => {
     const parsed = attemptSchema.safeParse(req.body);
     if (!parsed.success) throw new AppError(400, 'INVALID_ATTEMPT', 'Choose an available problem, a valid mode, and non-empty Python code (up to 20,000 characters).');
-    const { problemId, source, mode } = parsed.data;
+    const { problemId, source, mode, studySessionId } = parsed.data;
+    let studyStage;
+    let studyCondition;
+    if (studySessionId) {
+      const session = await evaluationStore?.get(req.user.uid);
+      const stage = requireStudyPhase(session, req.user.uid, problemId, studySessionId);
+      studyStage = session.stage;
+      studyCondition = stage.condition;
+      if (studyCondition !== 'plain') requirePlan(await learningStore.forSession(studySessionId).get(req.user.uid, problemId));
+    } else {
+      if (getProblem(problemId).studyOnly) throw new AppError(404, 'PROBLEM_NOT_FOUND', 'This task is available only in a study session.');
+      requirePlan(await learningStore.get(req.user.uid, problemId));
+    }
     const problem = getProblem(problemId);
     const tests = mode === 'samples' ? problem.tests.filter((test) => test.visible) : problem.tests;
     const attempt = { uid: req.user.uid, problemId, mode, source, provider: 'jdoodle', status: 'queued', createdAt: now(), results: [] };
+    if (studySessionId) Object.assign(attempt, { studySessionId, studyStage, studyCondition });
     const id = await store.create(attempt);
     res.status(202).json(publicAttempt(id, attempt));
     const completion = executeAttempt(id, attempt, tests).catch((error) => {
